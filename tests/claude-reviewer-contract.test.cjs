@@ -173,7 +173,7 @@ test('fallback reruns the same read-only Action once behind the typed quota deci
   const diagnose = steps.find(step => step.id === 'diagnose');
   assert.equal(reviewer['continue-on-error'], true);
   assert.equal(steps.filter(step => step.uses === reviewer.uses).length, 2);
-  assert.equal(reviewer.with.prompt, '${{ format(env.REVIEW_PROMPT, runner.temp) }}');
+  assert.equal(reviewer.with.prompt, '${{ format(env.REVIEW_PROMPT, runner.temp, inputs.extra_review_instructions) }}');
   assert.equal(reviewer.with.claude_args, '${{ env.REVIEW_ARGS }}');
   assert.deepEqual(fallback.with, {...reviewer.with, claude_code_oauth_token: '${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_FALLBACK }}'});
   assert.deepEqual(fallback.env, reviewer.env);
@@ -183,7 +183,7 @@ test('fallback reruns the same read-only Action once behind the typed quota deci
   assert.ok(steps.indexOf(diagnose) < steps.indexOf(readiness));
   assert.ok(steps.indexOf(readiness) < steps.indexOf(fallback));
   assert.match(readiness.run, /\.head\.sha == \$sha/);
-  assert.match(readiness.run, /\.state == "open" and \.draft == false/);
+  assert.match(readiness.run, /\.state == "open" and \(\.draft == false or \$drafts\)/);
   assert.match(readiness.run, /rm -f -- "\$RUNNER_TEMP\/claude-execution-output\.json"/);
 });
 
@@ -290,8 +290,28 @@ test('Draft PRs are skipped without running the AI job or the reporter', () => {
 
 test('Reporter in ordinary mode rechecks draft and author, writes issue:null evidence', () => {
   assert.match(reporter, /case "\$MODE" in contract\|standard\)/);
-  assert.match(reporter, /\.draft == false/);
+  assert.match(reporter, /\(\.draft == false or \$drafts\)/);
   assert.match(reporter, /issue_json=null/);
   assert.equal(jobs.report.steps[0].env.MODE, '${{ needs.gate.outputs.mode }}');
   assert.equal(jobs.report.steps[0].env.AUTHORS, '${{ inputs.trusted_authors_csv }}');
+});
+
+test('opt-in inputs default to the previous behavior and are wired through all three jobs', () => {
+  const inputs = (workflow.on || workflow.true).workflow_call.inputs;
+  assert.equal(inputs.review_drafts.default, false);
+  assert.equal(inputs.review_drafts.type, 'boolean');
+  assert.equal(inputs.allow_protected_paths.default, false);
+  assert.equal(inputs.allow_protected_paths.type, 'boolean');
+  assert.equal(inputs.extra_review_instructions.default, '');
+  assert.equal(inputs.extra_review_instructions.type, 'string');
+  const gateEnv = jobs.gate.steps.find(s => s.id === 'verify').env;
+  assert.equal(gateEnv.REVIEW_DRAFTS, '${{ inputs.review_drafts }}');
+  assert.equal(gateEnv.ALLOW_PROTECTED, '${{ inputs.allow_protected_paths }}');
+  assert.equal(gateEnv.EXTRA_INSTRUCTIONS, '${{ inputs.extra_review_instructions }}');
+  assert.equal(jobs.gate.outputs.protected, '${{ steps.verify.outputs.protected }}');
+  assert.equal(jobs.report.steps[0].env.REVIEW_DRAFTS, '${{ inputs.review_drafts }}');
+  assert.equal(jobs.report.steps[0].env.PROTECTED, '${{ needs.gate.outputs.protected }}');
+  assert.ok(prompt.includes('{1}'), 'extra instructions are a format argument, not spliced into the template');
+  assert.ok(prompt.includes('never relaxes the read-only rules'));
+  assert.match(reporter, /advisory only: a human must read the diff/);
 });

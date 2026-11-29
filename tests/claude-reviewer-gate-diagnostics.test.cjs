@@ -156,6 +156,51 @@ test('ordinary lane skips Draft PRs cleanly without a red gate', () => {
   assert.equal(result.summary, '');
 });
 
+test('review_drafts reviews a Draft PR instead of skipping it', () => {
+  const result = execute(x => ({...stdPr(x), pr: {...stdPr(x).pr, draft: true}}), {...std, REVIEW_DRAFTS: 'true'});
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.output, /^skip=false$/m);
+  assert.match(result.output, /^protected=false$/m);
+});
+
+test('allow_protected_paths admits inert control-plane files and flags them for a human', () => {
+  const env = {...std, ALLOW_PROTECTED: 'true'};
+  for (const files of [
+    [{filename: '.github/workflows/ci.yml'}], [{filename: 'infra/deploy.sh'}], [{filename: 'deploy/x.yml'}],
+    [{filename: 'CLAUDE.md'}, {filename: 'app/A.java'}], [{filename: 'docs/AGENTS.md'}],
+  ]) {
+    const result = execute(x => ({...stdPr(x), files}), env);
+    assert.equal(result.status, 0, JSON.stringify(files) + result.stderr);
+    assert.match(result.output, /^protected=true$/m);
+  }
+  const plain = execute(x => ({...stdPr(x), files: [{filename: 'app/A.java'}]}), env);
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.match(plain.output, /^protected=false$/m);
+});
+
+test('allow_protected_paths still blocks paths that can run code or reconfigure Claude', () => {
+  for (const filename of ['.claude/settings.json', 'app/.claude/hooks/x.sh', 'tools/autopilot/run.sh',
+    '.mcp.json', '.env', '.env.production']) {
+    const result = execute(x => ({...stdPr(x), files: [{filename}, {filename: '.github/x.yml'}]}), {...std, ALLOW_PROTECTED: 'true'});
+    assert.notEqual(result.status, 0, filename);
+    assert.equal(result.output, '');
+    assert.match(result.stdout, /REVIEWER_GATE_BLOCKED: PROTECTED_PATHS/);
+  }
+});
+
+test('extra_review_instructions is bounded and rejects control characters', () => {
+  assert.equal(execute(stdPr, {...std, EXTRA_INSTRUCTIONS: 'Xem ky cong gui tin.\nVa cau dao.'}).status, 0);
+  assert.equal(execute(stdPr, {...std, EXTRA_INSTRUCTIONS: 'x'.repeat(4000)}).status, 0);
+  for (const bad of ['x'.repeat(4001), 'a\u0001b', 'a\u001b[31m']) {
+    const result = execute(stdPr, {...std, EXTRA_INSTRUCTIONS: bad});
+    assert.notEqual(result.status, 0);
+    assert.equal(result.output, '');
+  }
+  for (const env of [{REVIEW_DRAFTS: 'yes'}, {ALLOW_PROTECTED: 'maybe'}]) {
+    assert.notEqual(execute(stdPr, {...std, ...env}).status, 0, JSON.stringify(env));
+  }
+});
+
 test('ordinary lane rejects untrusted authors, empty author list and forks', () => {
   for (const [change, env] of [
     [x => ({...stdPr(x), pr: {...stdPr(x).pr, user: {login: 'mallory', type: 'User'}}}), std],
