@@ -171,6 +171,21 @@ test('closed but unmerged PR or merged PR with a different HEAD still blocks the
   }
 });
 
+test('skip_review_paths_regex skips a PR whose files all match, without a red gate', () => {
+  const result = execute(x => ({...stdPr(x), files: [{filename: 'docs/a.md'}, {filename: 'docs/b/c.md'}]}), {...std, SKIP_RE: '^docs/'});
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.output.trim(), 'skip=true');
+});
+
+test('skip_review_paths_regex does not skip mixed PRs or protected paths', () => {
+  const mixed = execute(x => ({...stdPr(x), files: [{filename: 'docs/a.md'}, {filename: 'src/x.js'}]}), {...std, SKIP_RE: '^docs/'});
+  assert.equal(mixed.status, 0, mixed.stderr);
+  assert.match(mixed.output, /^skip=false$/m);
+  const prot = execute(x => ({...stdPr(x), files: [{filename: '.github/workflows/ci.yml'}]}), {...std, SKIP_RE: '.*'});
+  assert.notEqual(prot.status, 0);
+  assert.match(prot.stdout, /REVIEWER_GATE_BLOCKED: PROTECTED_PATHS/);
+});
+
 test('review_drafts reviews a Draft PR instead of skipping it', () => {
   const result = execute(x => ({...stdPr(x), pr: {...stdPr(x).pr, draft: true}}), {...std, REVIEW_DRAFTS: 'true'});
   assert.equal(result.status, 0, result.stderr);
