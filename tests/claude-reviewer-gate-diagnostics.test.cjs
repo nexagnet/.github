@@ -156,6 +156,21 @@ test('ordinary lane skips Draft PRs cleanly without a red gate', () => {
   assert.equal(result.summary, '');
 });
 
+test('PR merged at the reviewed HEAD before the gate ran skips cleanly without a red gate', () => {
+  const result = execute(x => ({...stdPr(x), pr: {...stdPr(x).pr, state: 'closed', merged_at: '2026-11-30T02:26:12Z'}}), std);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.output.trim(), 'skip=true');
+  assert.equal(result.summary, '');
+});
+
+test('closed but unmerged PR or merged PR with a different HEAD still blocks the gate', () => {
+  for (const pr of [{state: 'closed'}, {state: 'closed', merged_at: 'x', head: {sha: 'c'.repeat(40), ref: 'f', repo: {full_name: repo}}}]) {
+    const result = execute(x => ({...stdPr(x), pr: {...stdPr(x).pr, ...pr}}), std);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout, /REVIEWER_GATE_BLOCKED: PR_HEAD_OR_STATE/);
+  }
+});
+
 test('review_drafts reviews a Draft PR instead of skipping it', () => {
   const result = execute(x => ({...stdPr(x), pr: {...stdPr(x).pr, draft: true}}), {...std, REVIEW_DRAFTS: 'true'});
   assert.equal(result.status, 0, result.stderr);
