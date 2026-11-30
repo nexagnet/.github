@@ -39,6 +39,13 @@ on:
           (for example Unity metadata: '\.meta$'). They stay subject to the protected-path check.
         type: string
         default: ''
+      skip_review_paths_regex:
+        description: >-
+          jq regex. A PR whose changed files ALL match it (for example '^docs/') is not
+          reviewed and the gate exits green. Evaluated after the protected-path check, so
+          protected paths can never be skipped this way. Empty (default) = never skip.
+        type: string
+        default: ''
       max_diff_bytes:
         description: Maximum PR diff size handed to the read-only reviewer (1..1000000)
         type: number
@@ -110,6 +117,7 @@ jobs:
           AUTHORS: ${{ inputs.trusted_authors_csv }}
           MAX_FILES: ${{ inputs.max_changed_files }}
           IGNORE_RE: ${{ inputs.ignore_count_regex }}
+          SKIP_RE: ${{ inputs.skip_review_paths_regex }}
           MAX_DIFF: ${{ inputs.max_diff_bytes }}
           REVIEW_DRAFTS: ${{ inputs.review_drafts }}
           ALLOW_PROTECTED: ${{ inputs.allow_protected_paths }}
@@ -146,6 +154,9 @@ jobs:
           test "$MAX_DIFF" -le 1000000
           test "${#IGNORE_RE}" -le 200
           test -z "$(printf '%s' "$IGNORE_RE" | tr -d '[:print:]')"
+          SKIP_RE="${SKIP_RE:-}"
+          test "${#SKIP_RE}" -le 200
+          test -z "$(printf '%s' "$SKIP_RE" | tr -d '[:print:]')"
           REVIEW_DRAFTS="${REVIEW_DRAFTS:-false}"
           ALLOW_PROTECTED="${ALLOW_PROTECTED:-false}"
           EXTRA_INSTRUCTIONS="${EXTRA_INSTRUCTIONS:-}"
@@ -325,6 +336,12 @@ jobs:
               test("(^|/)\\.github/|^infra/|^deploy/|(^|/)(agents\\.md|claude\\.md)$")))' <<< "$files" >/dev/null; then
               protected=true
             fi
+          fi
+          if [ -n "$SKIP_RE" ] && [ "$mode" = standard ] && jq -e --arg re "$SKIP_RE" \
+            'length > 0 and all(.[]; .filename | test($re))' <<< "$files" >/dev/null; then
+            echo "::notice::Moi file thay doi khop skip_review_paths_regex; bo qua review."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           reason=BASE_SHA
           recovery='Require a valid verified PR base SHA.'
