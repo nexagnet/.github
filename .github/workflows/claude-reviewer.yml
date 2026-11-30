@@ -171,6 +171,17 @@ jobs:
           base="$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)"
           reason=PR_HEAD_OR_STATE
           recovery='Require an open same-repository PR targeting the default branch at the supplied current HEAD.'
+          # PR merged at the exact reviewed HEAD before the gate ran (race with merge):
+          # nothing left to review or report. Exit cleanly so no red check is created.
+          if jq -e --arg sha "$SHA" --arg repo "$GITHUB_REPOSITORY" --arg base "$base" '
+            .state == "closed" and .merged_at != null and .head.sha == $sha
+            and .head.repo.full_name == $repo and .base.repo.full_name == $repo
+            and .base.ref == $base
+          ' <<< "$pr" >/dev/null; then
+            echo "::warning::PR da merge truoc khi gate chay; bo qua review."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           jq -e --arg sha "$SHA" --arg repo "$GITHUB_REPOSITORY" --arg base "$base" '
             .state == "open" and .head.sha == $sha
             and .head.repo.full_name == $repo and .base.repo.full_name == $repo
